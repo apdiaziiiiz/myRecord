@@ -46,8 +46,19 @@ class Topic(models.Model):
     content = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # Media fields (Optional)
+    audio = models.FileField(upload_to='topics/audio/%Y/%m/%d/', blank=True, null=True)
+    video = models.FileField(upload_to='topics/video/%Y/%m/%d/', blank=True, null=True)
+
     class Meta:
         ordering = ['-created_at']
 
     def __str__(self):
         return self.title
+
+class TopicImage(models.Model):
+    topic = models.ForeignKey(Topic, related_name='images', on_delete=models.CASCADE)
+    image = models.FileField(upload_to='topics/images/%Y/%m/%d/')
+
+    def __str__(self):
+        return f"Image for {self.topic.title}"

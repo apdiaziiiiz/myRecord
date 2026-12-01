@@ -15,7 +15,7 @@
             <i class="fas fa-calendar-day" style="color: var(--electric-purple); margin-right: 0.4rem;"></i>
             {% if object %}
                 {{ object.date|date:"l, F d, Y" }}
-            {% elif form.date.value %}
+            {% elif form.date.value.year %}
                 {{ form.date.value|date:"l, F d, Y" }}
             {% else %}
                 {{ today|date:"l, F d, Y" }}
@@ -32,7 +32,23 @@
 <div class="entry-container">
     <form method="post" enctype="multipart/form-data" class="card" style="box-shadow: var(--shadow-md);">
         {% csrf_token %}
-        <input type="hidden" name="date" value="{{ form.date.value|default_if_none:'' }}">
+        <input type="hidden" name="date" value="{% if form.instance.pk %}{{ form.instance.date|date:'Y-m-d' }}{% elif form.date.value.year %}{{ form.date.value|date:'Y-m-d' }}{% else %}{{ form.date.value|default_if_none:'' }}{% endif %}">
+
+        {% if form.errors %}
+        <div class="form-error-banner" role="alert">
+            <strong><i class="fas fa-triangle-exclamation"></i> Please check your entry before saving:</strong>
+            <ul>
+                {% for field in form %}
+                    {% for error in field.errors %}
+                    <li>{{ field.label }}: {{ error }}</li>
+                    {% endfor %}
+                {% endfor %}
+                {% for error in form.non_field_errors %}
+                <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
         
         <!-- Mood Selection -->
         <div class="form-group">
@@ -79,43 +95,43 @@
                 <i class="fas fa-paperclip" style="color: var(--electric-purple); margin-right: 0.4rem;"></i> Media & Memories
             </label>
             <div class="media-pill-row">
-                <label class="media-pill {% if form.instance.pk and form.instance.audio %}has-file{% endif %}" for="input-voice">
+                <label class="media-pill {% if form.instance.pk and form.instance.audio %}has-file{% endif %}" id="pill-audio" for="input-voice">
                     <i class="fas fa-microphone"></i> 
                     <span>{% if form.instance.pk and form.instance.audio %}Audio Attached{% else %}Attach Audio{% endif %}</span>
                     <input id="input-voice" type="file" name="audio" accept="audio/*" hidden>
                 </label>
-                <label class="media-pill" for="input-photo">
+                <label class="media-pill" id="pill-photo" for="input-photo">
                     <i class="fas fa-camera"></i> 
                     <span>Add Photos</span>
                     <input id="input-photo" type="file" name="images" multiple accept="image/*" hidden>
                 </label>
-                <label class="media-pill {% if form.instance.pk and form.instance.video %}has-file{% endif %}" for="input-video">
+                <label class="media-pill {% if form.instance.pk and form.instance.video %}has-file{% endif %}" id="pill-video" for="input-video">
                     <i class="fas fa-video"></i> 
                     <span>{% if form.instance.pk and form.instance.video %}Video Attached{% else %}Attach Video{% endif %}</span>
                     <input id="input-video" type="file" name="video" accept="video/*" hidden>
                 </label>
             </div>
             
-            {% if form.instance.pk and form.instance.images.all %}
-            <div class="existing-images" style="display: flex; gap: 0.8rem; margin-top: 1.2rem; flex-wrap: wrap;">
-                {% for img in form.instance.images.all %}
-                <div style="position: relative; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--border-subtle);">
-                    <img src="{{ img.image.url }}" style="width: 72px; height: 72px; object-fit: cover; display: block;">
-                </div>
-                {% endfor %}
+            <div class="existing-images-grid" id="existing-images">
+                {% if form.instance.pk %}
+                    {% for img in form.instance.images.all %}
+                    <div class="existing-image-thumb">
+                        <img src="{{ img.image.url }}" alt="Attached photo">
+                    </div>
+                    {% endfor %}
+                {% endif %}
             </div>
-            {% endif %}
 
             <div id="media-file-names" style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.8rem; min-height:1.2rem;"></div>
         </div>
 
         <!-- Actions & Autosave Status -->
-        <div style="display: flex; gap: 1rem; margin-top: 2.5rem; justify-content: flex-start; align-items: center; border-top: 1px solid var(--border-subtle); padding-top: 1.5rem; flex-wrap: wrap;">
+        <div class="form-actions-row">
             <button type="submit" class="btn btn-primary" style="min-width: 180px;">
                 <i class="fas fa-bookmark"></i> Save Reflection
             </button>
             <a href="{% url 'dashboard' %}" class="btn btn-secondary">Cancel</a>
-            <div id="autosave-status-wrapper" style="margin-left: auto; display: flex; align-items: center; gap: 0.5rem;">
+            <div id="autosave-status-wrapper" class="autosave-status-wrapper">
                 <span id="autosave-indicator" style="font-size: 0.88rem; color: var(--sand-beige-muted); font-weight: 500;"></span>
             </div>
         </div>
@@ -142,20 +158,24 @@
 
     // Form submission sync
     const form = document.querySelector('form.card');
+    let autosaveTimeout = null;
+    let isSubmitting = false;
+
     form.onsubmit = function() {
+        isSubmitting = true;
+        if (autosaveTimeout) {
+            clearTimeout(autosaveTimeout);
+            autosaveTimeout = null;
+        }
         const content = document.querySelector('#hidden-content');
         content.value = quill.root.innerHTML;
     };
 
-    // File preview
+    // File preview & autosave
     const fileInputs = document.querySelectorAll('input[type="file"]');
     const fileNameDisplay = document.getElementById('media-file-names');
-    
-    fileInputs.forEach(input => {
-        input.addEventListener('change', function() {
-            updateFileDisplay();
-        });
-    });
+    const existingImagesContainer = document.getElementById('existing-images');
+    const autosaveIndicator = document.getElementById('autosave-indicator');
 
     function updateFileDisplay() {
         fileNameDisplay.innerHTML = '';
@@ -170,16 +190,13 @@
                     if (input.name === 'images') icon = 'fa-image';
                     if (input.name === 'video') icon = 'fa-video';
                     
-                    tag.innerHTML = `<i class="fas ${icon}"></i> ${file.name}`;
+                    tag.innerHTML = `<i class="fas ${icon}"></i> `;
+                    tag.appendChild(document.createTextNode(file.name));
                     fileNameDisplay.appendChild(tag);
                 });
             }
         });
     }
-
-    // Autosave functionality
-    let autosaveTimeout;
-    const autosaveIndicator = document.getElementById('autosave-indicator');
 
     function showAutosaveStatus(text, duration = 3000) {
         autosaveIndicator.innerHTML = text;
@@ -206,18 +223,19 @@
         return cookieValue;
     }
 
-    async function performAutosave(files = null) {
+    async function performAutosave(files = null, isKeepalive = false) {
         const mood = document.querySelector('input[name="mood"]:checked')?.value;
         const content = quill.root.innerHTML;
         const date = document.querySelector('input[name="date"]').value;
 
+        if (!date) return;
         if (!files && (!content || content === '<p><br></p>')) return;
 
         showAutosaveStatus('<i class="fas fa-spinner fa-spin"></i> Saving...');
 
         try {
             let body;
-            let headers = {
+            const headers = {
                 'X-CSRFToken': getCookie('csrftoken'),
             };
 
@@ -239,13 +257,18 @@
                 body = JSON.stringify({ mood, content, date });
             }
 
-            const response = await fetch('{% url "entry_autosave" %}', {
+            const fetchOptions = {
                 method: 'POST',
                 headers: headers,
                 body: body,
-            });
+            };
+            if (isKeepalive && !files) {
+                fetchOptions.keepalive = true;
+            }
+
+            const response = await fetch('{% url "entry_autosave" %}', fetchOptions);
             const result = await response.json();
-            if (result.status === 'success') {
+            if (response.ok && result.status === 'success') {
                 showAutosaveStatus('<i class="fas fa-check" style="color:#8b5cf6;"></i> Autosaved');
                 if (result.id) {
                     form.action = `/entry/${result.id}/edit/`;
@@ -254,6 +277,34 @@
                     for (const key in files) {
                         const input = document.querySelector(`input[name="${key}"]`);
                         if (input) input.value = '';
+                    }
+                    updateFileDisplay();
+                    if (Array.isArray(result.uploaded_images) && existingImagesContainer) {
+                        result.uploaded_images.forEach(img => {
+                            const thumb = document.createElement('div');
+                            thumb.className = 'existing-image-thumb';
+                            const imageEl = document.createElement('img');
+                            imageEl.src = img.url;
+                            imageEl.alt = 'Attached photo';
+                            thumb.appendChild(imageEl);
+                            existingImagesContainer.appendChild(thumb);
+                        });
+                    }
+                    if (result.has_audio) {
+                        const audioPill = document.getElementById('pill-audio');
+                        if (audioPill) {
+                            audioPill.classList.add('has-file');
+                            const span = audioPill.querySelector('span');
+                            if (span) span.textContent = 'Audio Attached';
+                        }
+                    }
+                    if (result.has_video) {
+                        const videoPill = document.getElementById('pill-video');
+                        if (videoPill) {
+                            videoPill.classList.add('has-file');
+                            const span = videoPill.querySelector('span');
+                            if (span) span.textContent = 'Video Attached';
+                        }
                     }
                 }
             } else {
@@ -266,14 +317,20 @@
     }
 
     quill.on('text-change', () => {
-        clearTimeout(autosaveTimeout);
-        autosaveTimeout = setTimeout(() => performAutosave(), 2500);
+        if (autosaveTimeout) clearTimeout(autosaveTimeout);
+        autosaveTimeout = setTimeout(() => {
+            autosaveTimeout = null;
+            performAutosave();
+        }, 2500);
     });
 
     document.querySelectorAll('input[name="mood"]').forEach(radio => {
         radio.addEventListener('change', () => {
-            clearTimeout(autosaveTimeout);
-            autosaveTimeout = setTimeout(() => performAutosave(), 500);
+            if (autosaveTimeout) clearTimeout(autosaveTimeout);
+            autosaveTimeout = setTimeout(() => {
+                autosaveTimeout = null;
+                performAutosave();
+            }, 500);
         });
     });
 
@@ -289,8 +346,10 @@
     });
 
     window.addEventListener('beforeunload', () => {
-        if (autosaveTimeout) {
-            performAutosave();
+        if (!isSubmitting && autosaveTimeout) {
+            clearTimeout(autosaveTimeout);
+            autosaveTimeout = null;
+            performAutosave(null, true);
         }
     });
 </script>

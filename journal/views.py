@@ -15,7 +15,7 @@ from django.contrib import messages
 from django.conf import settings
 from django.db.models import Count
 from django.utils import timezone
-from .models import JournalEntry, JournalImage, Topic
+from .models import JournalEntry, JournalImage, Topic, TopicImage
 from .forms import (
     JournalEntryForm,
     TopicForm,
@@ -127,27 +127,31 @@ def logout_view(request):
     return redirect('login')
 
 
+def _delete_media_files(item):
+    """Safely delete attached image, audio, and video files for an entry or topic."""
+    for img in item.images.all():
+        if img.image:
+            try:
+                img.image.delete(save=False)
+            except Exception:
+                pass
+    for field_name in ('audio', 'video'):
+        media_file = getattr(item, field_name, None)
+        if media_file:
+            try:
+                media_file.delete(save=False)
+            except Exception:
+                pass
+
+
 @login_required
 def delete_account_view(request):
     if request.method == 'POST':
         user = request.user
         for entry in user.entries.all():
-            for img in entry.images.all():
-                if img.image:
-                    try:
-                        img.image.delete(save=False)
-                    except Exception:
-                        pass
-            if entry.audio:
-                try:
-                    entry.audio.delete(save=False)
-                except Exception:
-                    pass
-            if entry.video:
-                try:
-                    entry.video.delete(save=False)
-                except Exception:
-                    pass
+            _delete_media_files(entry)
+        for topic in user.topics.all():
+            _delete_media_files(topic)
         logout(request)
         user.delete()
         return redirect('login')
@@ -256,17 +260,36 @@ class EntryCreateView(LoginRequiredMixin, CreateView):
     def get_initial(self):
         initial = super().get_initial()
         date_str = self.request.GET.get('date')
+        date_obj = None
         if date_str:
-            initial['date'] = date_str
-        else:
-            initial['date'] = timezone.now().date()
+            try:
+                date_obj = datetime.datetime.strptime(date_str, '%Y-%m-%d').date()
+            except ValueError:
+                date_obj = None
+        initial['date'] = date_obj or timezone.now().date()
         return initial
 
     def form_valid(self, form):
+        existing_entry = JournalEntry.objects.filter(
+            user=self.request.user,
+            date=form.cleaned_data['date']
+        ).first()
+        if existing_entry:
+            existing_entry.content = form.cleaned_data['content']
+            existing_entry.mood = form.cleaned_data['mood']
+            if form.cleaned_data.get('audio'):
+                existing_entry.audio = form.cleaned_data['audio']
+            if form.cleaned_data.get('video'):
+                existing_entry.video = form.cleaned_data['video']
+            existing_entry.save()
+            self.object = existing_entry
+            for img in self.request.FILES.getlist('images'):
+                JournalImage.objects.create(entry=self.object, image=img)
+            return redirect(self.get_success_url())
+
         form.instance.user = self.request.user
         response = super().form_valid(form)
-        images = self.request.FILES.getlist('images')
-        for img in images:
+        for img in self.request.FILES.getlist('images'):
             JournalImage.objects.create(entry=self.object, image=img)
         return response
 
@@ -314,7 +337,7 @@ class TopicDetailView(LoginRequiredMixin, DetailView):
     context_object_name = 'topic'
 
     def get_queryset(self):
-        return Topic.objects.filter(user=self.request.user)
+        return Topic.objects.filter(user=self.request.user).prefetch_related('images')
 
 class TopicListView(LoginRequiredMixin, ListView):
     model = Topic
@@ -322,7 +345,7 @@ class TopicListView(LoginRequiredMixin, ListView):
     context_object_name = 'topics'
 
     def get_queryset(self):
-        return Topic.objects.filter(user=self.request.user)
+        return Topic.objects.filter(user=self.request.user).prefetch_related('images')
 
 class TopicCreateView(LoginRequiredMixin, CreateView):
     model = Topic
@@ -331,7 +354,10 @@ class TopicCreateView(LoginRequiredMixin, CreateView):
 
     def form_valid(self, form):
         form.instance.user = self.request.user
-        return super().form_valid(form)
+        response = super().form_valid(form)
+        for img in self.request.FILES.getlist('images'):
+            TopicImage.objects.create(topic=self.object, image=img)
+        return response
 
     def get_success_url(self):
         return reverse_lazy('topic_detail', kwargs={'pk': self.object.pk})
@@ -342,7 +368,13 @@ class TopicUpdateView(LoginRequiredMixin, UpdateView):
     template_name = 'journal/topic/topic_form.html'
 
     def get_queryset(self):
-        return Topic.objects.filter(user=self.request.user)
+        return Topic.objects.filter(user=self.request.user).prefetch_related('images')
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        for img in self.request.FILES.getlist('images'):
+            TopicImage.objects.create(topic=self.object, image=img)
+        return response
 
     def get_success_url(self):
         return reverse_lazy('topic_detail', kwargs={'pk': self.object.pk})
@@ -353,7 +385,7 @@ class TopicDeleteView(LoginRequiredMixin, DeleteView):
     success_url = reverse_lazy('topic_list')
 
     def get_queryset(self):
-        return Topic.objects.filter(user=self.request.user)
+        return Topic.objects.filter(user=self.request.user).prefetch_related('images')
 
 class EntryAutosaveView(LoginRequiredMixin, View):
     def post(self, request, *args, **kwargs):
@@ -367,36 +399,45 @@ class EntryAutosaveView(LoginRequiredMixin, View):
             date_str = data.get('date')
             content = data.get('content')
             mood = data.get('mood')
-            
+
             if not date_str or date_str == 'undefined':
                 return JsonResponse({'status': 'error', 'message': 'Valid Date is required'}, status=400)
-                
+
             try:
                 date_obj = datetime.datetime.strptime(date_str, '%Y-%m-%d').date()
             except ValueError:
                 return JsonResponse({'status': 'error', 'message': f'Invalid date format: {date_str}'}, status=400)
-            
+
             defaults = {}
-            if content is not None: defaults['content'] = content
-            if mood is not None: defaults['mood'] = mood
-            
+            if content is not None:
+                defaults['content'] = content
+            if mood is not None:
+                defaults['mood'] = mood
+
             if 'audio' in request.FILES:
                 defaults['audio'] = request.FILES['audio']
             if 'video' in request.FILES:
                 defaults['video'] = request.FILES['video']
-                
+
             entry, created = JournalEntry.objects.update_or_create(
                 user=request.user,
                 date=date_obj,
                 defaults=defaults
             )
-            
+
+            uploaded_images = []
             if 'images' in request.FILES:
-                images = request.FILES.getlist('images')
-                for img in images:
-                    JournalImage.objects.create(entry=entry, image=img)
-                    
-            return JsonResponse({'status': 'success', 'id': entry.id})
+                for img in request.FILES.getlist('images'):
+                    obj = JournalImage.objects.create(entry=entry, image=img)
+                    uploaded_images.append({'id': obj.id, 'url': obj.image.url})
+
+            return JsonResponse({
+                'status': 'success',
+                'id': entry.id,
+                'uploaded_images': uploaded_images,
+                'has_audio': bool(entry.audio),
+                'has_video': bool(entry.video),
+            })
         except Exception as e:
             error_msg = str(e) if settings.DEBUG else "An internal server error occurred."
             return JsonResponse({'status': 'error', 'message': error_msg}, status=500)
@@ -404,28 +445,62 @@ class EntryAutosaveView(LoginRequiredMixin, View):
 class TopicAutosaveView(LoginRequiredMixin, View):
     def post(self, request, *args, **kwargs):
         try:
-            data = json.loads(request.body)
+            content_type = request.content_type.split(';')[0] if request.content_type else ''
+            if content_type == 'application/json':
+                data = json.loads(request.body)
+            else:
+                data = request.POST
+
             topic_id = data.get('id')
+            if topic_id in ('', 'null', 'undefined'):
+                topic_id = None
             title = data.get('title')
             content = data.get('content')
-            
+            has_files = bool(request.FILES)
+
             if topic_id:
-                topic = Topic.objects.get(pk=topic_id, user=request.user)
-                topic.title = title if title else topic.title
-                topic.content = content if content is not None else topic.content
+                try:
+                    topic_pk = int(topic_id)
+                except (TypeError, ValueError):
+                    return JsonResponse({'status': 'error', 'message': 'Invalid topic ID'}, status=400)
+                topic = Topic.objects.filter(pk=topic_pk, user=request.user).first()
+                if not topic:
+                    return JsonResponse({'status': 'error', 'message': 'Topic not found'}, status=404)
+                if title:
+                    topic.title = title
+                if content is not None:
+                    topic.content = content
+                if 'audio' in request.FILES:
+                    topic.audio = request.FILES['audio']
+                if 'video' in request.FILES:
+                    topic.video = request.FILES['video']
                 topic.save()
             else:
-                if title or content:
+                has_content = bool(content and content != '<p><br></p>')
+                if title or has_content or has_files:
                     topic = Topic.objects.create(
                         user=request.user,
                         title=title if title else "Untitled Topic",
-                        content=content if content else ""
+                        content=content if content is not None else "",
+                        audio=request.FILES.get('audio'),
+                        video=request.FILES.get('video'),
                     )
-                    topic_id = topic.id
                 else:
                     return JsonResponse({'status': 'ignored'})
-                    
-            return JsonResponse({'status': 'success', 'id': topic_id})
+
+            uploaded_images = []
+            if 'images' in request.FILES:
+                for img in request.FILES.getlist('images'):
+                    obj = TopicImage.objects.create(topic=topic, image=img)
+                    uploaded_images.append({'id': obj.id, 'url': obj.image.url})
+
+            return JsonResponse({
+                'status': 'success',
+                'id': topic.id,
+                'uploaded_images': uploaded_images,
+                'has_audio': bool(topic.audio),
+                'has_video': bool(topic.video),
+            })
         except Exception as e:
             error_msg = str(e) if settings.DEBUG else "An internal server error occurred."
             return JsonResponse({'status': 'error', 'message': error_msg}, status=500)

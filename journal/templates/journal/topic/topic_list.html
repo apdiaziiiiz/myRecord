@@ -33,6 +33,26 @@
             <span class="topic-card-date">
                 <i class="far fa-calendar-alt"></i> {{ topic.created_at|date:"M d, Y" }}
             </span>
+
+            {% if topic.images.all or topic.audio or topic.video %}
+            <div class="topic-media-badges">
+                {% if topic.images.all %}
+                <span class="topic-media-badge" title="Photos attached">
+                    <i class="fas fa-image"></i> {{ topic.images.all|length }}
+                </span>
+                {% endif %}
+                {% if topic.audio %}
+                <span class="topic-media-badge" title="Audio attached">
+                    <i class="fas fa-microphone"></i>
+                </span>
+                {% endif %}
+                {% if topic.video %}
+                <span class="topic-media-badge" title="Video attached">
+                    <i class="fas fa-video"></i>
+                </span>
+                {% endif %}
+            </div>
+            {% endif %}
             
             <div class="action-dropdown" style="position: relative; top: auto; right: auto;">
                 <button type="button" class="hamburger-btn topic-hamburger" data-topic-id="{{ topic.pk }}" title="Options" style="width: 32px; height: 32px; font-size: 0.9rem;">

@@ -2,7 +2,7 @@ from django import forms
 from django.contrib.auth.models import User
 from django.contrib.auth.forms import AuthenticationForm, PasswordResetForm, SetPasswordForm
 from django.contrib.auth import authenticate, password_validation
-from .models import JournalEntry, JournalImage, Topic
+from .models import JournalEntry, JournalImage, Topic, TopicImage
 
 class MultipleFileInput(forms.ClearableFileInput):
     allow_multiple_selected = True
@@ -27,14 +27,17 @@ class JournalEntryForm(forms.ModelForm):
         model = JournalEntry
         fields = ['date', 'mood', 'content', 'audio', 'video']
         widgets = {
+            'date': forms.DateInput(format='%Y-%m-%d', attrs={'type': 'hidden'}),
             'content': forms.Textarea(attrs={'rows': 5, 'placeholder': 'Write your thoughts here...'}),
             'mood': forms.Select(attrs={'class': 'mood-select'}),
         }
 
 class TopicForm(forms.ModelForm):
+    images = MultipleFileField(required=False, label="Photos")
+
     class Meta:
         model = Topic
-        fields = ['title', 'content']
+        fields = ['title', 'content', 'audio', 'video']
         widgets = {
             'title': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Topic Title...'}),
             'content': forms.Textarea(attrs={'rows': 5, 'placeholder': 'Write your thoughts here...'}),
