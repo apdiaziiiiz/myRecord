@@ -97,23 +97,6 @@
                 {% endif %}
             </div>
 
-            {% if form.instance.pk and form.instance.audio or form.instance.pk and form.instance.video %}
-            <div class="existing-av-row">
-                {% if form.instance.audio %}
-                <div class="existing-av-item">
-                    <div class="existing-av-label"><i class="fas fa-microphone"></i> Current Audio</div>
-                    <audio controls preload="metadata" src="{{ form.instance.audio.url }}"></audio>
-                </div>
-                {% endif %}
-                {% if form.instance.video %}
-                <div class="existing-av-item">
-                    <div class="existing-av-label"><i class="fas fa-video"></i> Current Video</div>
-                    <video controls playsinline preload="metadata" src="{{ form.instance.video.url }}"></video>
-                </div>
-                {% endif %}
-            </div>
-            {% endif %}
-
             <div id="media-file-names" style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.8rem; min-height:1.2rem;"></div>
         </div>
 

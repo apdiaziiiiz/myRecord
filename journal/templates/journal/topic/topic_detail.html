@@ -50,48 +50,25 @@
 
         <!-- Media Attachments -->
         {% if topic.images.all or topic.audio or topic.video %}
-        <div class="topic-media-section">
-            <div class="topic-media-heading">
-                <i class="fas fa-photo-film"></i>
-                <span>Attached Media</span>
-            </div>
-
+        <div class="media-links-row">
             {% if topic.images.all %}
-            <div class="media-gallery-grid">
                 {% for img in topic.images.all %}
-                <a href="{{ img.image.url }}" class="media-gallery-item" target="_blank" rel="noopener noreferrer" title="View full photo">
-                    <img src="{{ img.image.url }}" alt="Topic photo" loading="lazy">
+                <a href="{{ img.image.url }}" class="media-link-item" target="_blank" rel="noopener noreferrer" title="View attached photo">
+                    <i class="fas fa-image"></i> Photo Attachment
                 </a>
                 {% endfor %}
-            </div>
             {% endif %}
 
-            {% if topic.audio or topic.video %}
-            <div class="media-players-stack">
-                {% if topic.audio %}
-                <div class="media-player-card">
-                    <div class="media-player-header">
-                        <span class="media-player-title"><i class="fas fa-microphone"></i> Audio Recording</span>
-                        <a href="{{ topic.audio.url }}" class="media-player-open" target="_blank" rel="noopener noreferrer">
-                            <i class="fas fa-arrow-up-right-from-square"></i> Open File
-                        </a>
-                    </div>
-                    <audio controls preload="metadata" src="{{ topic.audio.url }}"></audio>
-                </div>
-                {% endif %}
+            {% if topic.audio %}
+            <a href="{{ topic.audio.url }}" class="media-link-item" target="_blank" rel="noopener noreferrer" title="Listen to audio recording">
+                <i class="fas fa-microphone"></i> Audio Recording
+            </a>
+            {% endif %}
 
-                {% if topic.video %}
-                <div class="media-player-card">
-                    <div class="media-player-header">
-                        <span class="media-player-title"><i class="fas fa-video"></i> Video Memory</span>
-                        <a href="{{ topic.video.url }}" class="media-player-open" target="_blank" rel="noopener noreferrer">
-                            <i class="fas fa-arrow-up-right-from-square"></i> Open File
-                        </a>
-                    </div>
-                    <video controls playsinline preload="metadata" src="{{ topic.video.url }}"></video>
-                </div>
-                {% endif %}
-            </div>
+            {% if topic.video %}
+            <a href="{{ topic.video.url }}" class="media-link-item" target="_blank" rel="noopener noreferrer" title="Watch video attachment">
+                <i class="fas fa-video"></i> Video Memory
+            </a>
             {% endif %}
         </div>
         {% endif %}

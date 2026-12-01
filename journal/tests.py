@@ -151,9 +151,10 @@ class TopicMediaTests(TestCase):
 
         detail_resp = self.client.get(reverse('topic_detail', kwargs={'pk': topic.pk}))
         self.assertEqual(detail_resp.status_code, 200)
-        self.assertContains(detail_resp, '<audio controls')
-        self.assertContains(detail_resp, '<video controls')
-        self.assertContains(detail_resp, 'media-gallery-item')
+        self.assertContains(detail_resp, 'media-link-item')
+        self.assertContains(detail_resp, 'Photo Attachment')
+        self.assertContains(detail_resp, 'Audio Recording')
+        self.assertContains(detail_resp, 'Video Memory')
 
         list_resp = self.client.get(reverse('topic_list'))
         self.assertEqual(list_resp.status_code, 200)
