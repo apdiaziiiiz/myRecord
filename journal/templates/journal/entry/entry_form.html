@@ -84,7 +84,7 @@
                 <i class="fas fa-pen-fancy" style="color: var(--electric-purple); margin-right: 0.4rem;"></i> Your journal notes & thoughts
             </label>
             <div id="editor-container">
-                {{ form.content.value|safe|default_if_none:"" }}
+                {{ form.content.value|default_if_none:""|safe }}
             </div>
             <textarea name="content" id="hidden-content" style="display:none;"></textarea>
         </div>
@@ -115,10 +115,38 @@
             <div class="existing-images-grid" id="existing-images">
                 {% if form.instance.pk %}
                     {% for img in form.instance.images.all %}
-                    <div class="existing-image-thumb">
+                    <div class="existing-image-thumb" data-image-id="{{ img.id }}">
                         <img src="{{ img.image.url }}" alt="Attached photo">
+                        <button type="button" class="media-remove-btn" aria-label="Remove photo" title="Remove">
+                            <i class="fas fa-times"></i>
+                        </button>
                     </div>
                     {% endfor %}
+                {% endif %}
+            </div>
+
+            <div class="existing-av-row" id="existing-av">
+                {% if form.instance.pk and form.instance.audio %}
+                <div class="existing-av-item" data-media-type="audio">
+                    <button type="button" class="media-remove-btn" aria-label="Remove audio" title="Remove">
+                        <i class="fas fa-times"></i>
+                    </button>
+                    <div class="existing-av-label">
+                        <i class="fas fa-microphone"></i> <span>Audio Recording</span>
+                    </div>
+                    <audio controls preload="metadata" src="{{ form.instance.audio.url }}"></audio>
+                </div>
+                {% endif %}
+                {% if form.instance.pk and form.instance.video %}
+                <div class="existing-av-item" data-media-type="video">
+                    <button type="button" class="media-remove-btn" aria-label="Remove video" title="Remove">
+                        <i class="fas fa-times"></i>
+                    </button>
+                    <div class="existing-av-label">
+                        <i class="fas fa-video"></i> <span>Video Memory</span>
+                    </div>
+                    <video controls preload="metadata" src="{{ form.instance.video.url }}"></video>
+                </div>
                 {% endif %}
             </div>
 
@@ -140,6 +168,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{% static 'journal/js/main.js' %}?v=1.1"></script>
 <script>
     // Initialize Quill
     const quill = new Quill('#editor-container', {
@@ -175,7 +204,24 @@
     const fileInputs = document.querySelectorAll('input[type="file"]');
     const fileNameDisplay = document.getElementById('media-file-names');
     const existingImagesContainer = document.getElementById('existing-images');
+    const existingAvContainer = document.getElementById('existing-av');
+    let currentEntryId = {% if form.instance.pk %}{{ form.instance.pk }}{% else %}null{% endif %};
     const autosaveIndicator = document.getElementById('autosave-indicator');
+
+    function handleMediaDelete(mediaType, imageId, element, button) {
+        if (!currentEntryId) return;
+        MyRecordMedia.deleteMedia({
+            url: `/entry/${currentEntryId}/media/delete/`,
+            csrfToken: getCookie('csrftoken'),
+            mediaType,
+            imageId,
+            element,
+            button,
+            onStatus: showAutosaveStatus,
+        });
+    }
+
+    MyRecordMedia.bindExistingMedia(existingImagesContainer, existingAvContainer, handleMediaDelete);
 
     function updateFileDisplay() {
         fileNameDisplay.innerHTML = '';
@@ -271,6 +317,7 @@
             if (response.ok && result.status === 'success') {
                 showAutosaveStatus('<i class="fas fa-check" style="color:#8b5cf6;"></i> Autosaved');
                 if (result.id) {
+                    currentEntryId = result.id;
                     form.action = `/entry/${result.id}/edit/`;
                 }
                 if (files) {
@@ -281,13 +328,7 @@
                     updateFileDisplay();
                     if (Array.isArray(result.uploaded_images) && existingImagesContainer) {
                         result.uploaded_images.forEach(img => {
-                            const thumb = document.createElement('div');
-                            thumb.className = 'existing-image-thumb';
-                            const imageEl = document.createElement('img');
-                            imageEl.src = img.url;
-                            imageEl.alt = 'Attached photo';
-                            thumb.appendChild(imageEl);
-                            existingImagesContainer.appendChild(thumb);
+                            MyRecordMedia.addImageThumb(existingImagesContainer, img, 'Attached photo', handleMediaDelete);
                         });
                     }
                     if (result.has_audio) {
@@ -297,6 +338,9 @@
                             const span = audioPill.querySelector('span');
                             if (span) span.textContent = 'Audio Attached';
                         }
+                        if (result.audio_url) {
+                            MyRecordMedia.upsertAvItem(existingAvContainer, 'audio', result.audio_url, handleMediaDelete);
+                        }
                     }
                     if (result.has_video) {
                         const videoPill = document.getElementById('pill-video');
@@ -304,6 +348,9 @@
                             videoPill.classList.add('has-file');
                             const span = videoPill.querySelector('span');
                             if (span) span.textContent = 'Video Attached';
+                        }
+                        if (result.video_url) {
+                            MyRecordMedia.upsertAvItem(existingAvContainer, 'video', result.video_url, handleMediaDelete);
                         }
                     }
                 }
