@@ -57,4 +57,8 @@ urlpatterns = [
     # Autosave endpoints
     path('entry/autosave/', views.EntryAutosaveView.as_view(), name='entry_autosave'),
     path('topics/autosave/', views.TopicAutosaveView.as_view(), name='topic_autosave'),
+
+    # Media delete endpoints
+    path('entry/<int:pk>/media/delete/', views.EntryDeleteMediaView.as_view(), name='entry_delete_media'),
+    path('topics/<int:pk>/media/delete/', views.TopicDeleteMediaView.as_view(), name='topic_delete_media'),
 ]

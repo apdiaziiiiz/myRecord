@@ -222,3 +222,132 @@ class TopicMediaTests(TestCase):
         topic = Topic.objects.get(pk=payload['id'])
         self.assertEqual(topic.title, 'Untitled Topic')
         self.assertEqual(topic.images.count(), 1)
+
+
+@override_settings(MEDIA_ROOT=TEMP_MEDIA_ROOT)
+class MediaRemovalAndCleanEditorTests(TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(TEMP_MEDIA_ROOT, ignore_errors=True)
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='mediauser',
+            email='mediauser@example.com',
+            password='StrongPassword123!'
+        )
+        self.other_user = User.objects.create_user(
+            username='otheruser',
+            email='other@example.com',
+            password='StrongPassword123!'
+        )
+        self.client.force_login(self.user)
+
+    def test_new_entry_and_topic_forms_do_not_prefill_none(self):
+        entry_resp = self.client.get(reverse('entry_create') + '?date=2026-12-03')
+        self.assertEqual(entry_resp.status_code, 200)
+        self.assertNotContains(entry_resp, '<div id="editor-container">\n                None')
+        self.assertNotContains(entry_resp, '>None<')
+
+        topic_resp = self.client.get(reverse('topic_create'))
+        self.assertEqual(topic_resp.status_code, 200)
+        self.assertNotContains(topic_resp, '<div id="editor-container">\n                None')
+        self.assertNotContains(topic_resp, '>None<')
+
+    def test_entry_remove_individual_image_audio_and_video(self):
+        entry = JournalEntry.objects.create(
+            user=self.user,
+            date=datetime.date(2026, 12, 4),
+            mood='happy',
+            content='<p>Test</p>',
+            audio=SimpleUploadedFile('voice.mp3', b'audio-data', content_type='audio/mpeg'),
+            video=SimpleUploadedFile('clip.mp4', b'video-data', content_type='video/mp4'),
+        )
+        img1 = JournalImage.objects.create(
+            entry=entry,
+            image=SimpleUploadedFile('one.jpg', b'img1-data', content_type='image/jpeg'),
+        )
+        img2 = JournalImage.objects.create(
+            entry=entry,
+            image=SimpleUploadedFile('two.jpg', b'img2-data', content_type='image/jpeg'),
+        )
+
+        edit_resp = self.client.get(reverse('entry_update', kwargs={'pk': entry.pk}))
+        self.assertEqual(edit_resp.status_code, 200)
+        self.assertContains(edit_resp, 'media-remove-btn', count=4)
+
+        # Remove only the first image
+        resp_img = self.client.post(
+            reverse('entry_delete_media', kwargs={'pk': entry.pk}),
+            data=json.dumps({'media_type': 'image', 'image_id': img1.pk}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_img.status_code, 200)
+        self.assertEqual(resp_img.json()['status'], 'success')
+        self.assertFalse(JournalImage.objects.filter(pk=img1.pk).exists())
+        self.assertTrue(JournalImage.objects.filter(pk=img2.pk).exists())
+
+        # Remove audio
+        resp_audio = self.client.post(
+            reverse('entry_delete_media', kwargs={'pk': entry.pk}),
+            data=json.dumps({'media_type': 'audio'}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_audio.status_code, 200)
+        entry.refresh_from_db()
+        self.assertFalse(bool(entry.audio))
+        self.assertTrue(bool(entry.video))
+
+        # Remove video
+        resp_video = self.client.post(
+            reverse('entry_delete_media', kwargs={'pk': entry.pk}),
+            data=json.dumps({'media_type': 'video'}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_video.status_code, 200)
+        entry.refresh_from_db()
+        self.assertFalse(bool(entry.video))
+
+    def test_topic_remove_individual_media_and_ownership_check(self):
+        topic = Topic.objects.create(
+            user=self.user,
+            title='Media Topic',
+            content='<p>Details</p>',
+            audio=SimpleUploadedFile('topic_audio.mp3', b'a-data', content_type='audio/mpeg'),
+            video=SimpleUploadedFile('topic_video.mp4', b'v-data', content_type='video/mp4'),
+        )
+        img = TopicImage.objects.create(
+            topic=topic,
+            image=SimpleUploadedFile('pic.png', b'p-data', content_type='image/png'),
+        )
+
+        # Other user cannot delete
+        self.client.force_login(self.other_user)
+        forbidden_resp = self.client.post(
+            reverse('topic_delete_media', kwargs={'pk': topic.pk}),
+            data=json.dumps({'media_type': 'image', 'image_id': img.pk}),
+            content_type='application/json',
+        )
+        self.assertEqual(forbidden_resp.status_code, 404)
+        self.assertTrue(TopicImage.objects.filter(pk=img.pk).exists())
+
+        # Owner can delete image and audio
+        self.client.force_login(self.user)
+        ok_img = self.client.post(
+            reverse('topic_delete_media', kwargs={'pk': topic.pk}),
+            data=json.dumps({'media_type': 'image', 'image_id': img.pk}),
+            content_type='application/json',
+        )
+        self.assertEqual(ok_img.status_code, 200)
+        self.assertFalse(TopicImage.objects.filter(pk=img.pk).exists())
+
+        ok_audio = self.client.post(
+            reverse('topic_delete_media', kwargs={'pk': topic.pk}),
+            data=json.dumps({'media_type': 'audio'}),
+            content_type='application/json',
+        )
+        self.assertEqual(ok_audio.status_code, 200)
+        topic.refresh_from_db()
+        self.assertFalse(bool(topic.audio))
+        self.assertTrue(bool(topic.video))

@@ -436,7 +436,9 @@ class EntryAutosaveView(LoginRequiredMixin, View):
                 'id': entry.id,
                 'uploaded_images': uploaded_images,
                 'has_audio': bool(entry.audio),
+                'audio_url': entry.audio.url if entry.audio else None,
                 'has_video': bool(entry.video),
+                'video_url': entry.video.url if entry.video else None,
             })
         except Exception as e:
             error_msg = str(e) if settings.DEBUG else "An internal server error occurred."
@@ -499,8 +501,66 @@ class TopicAutosaveView(LoginRequiredMixin, View):
                 'id': topic.id,
                 'uploaded_images': uploaded_images,
                 'has_audio': bool(topic.audio),
+                'audio_url': topic.audio.url if topic.audio else None,
                 'has_video': bool(topic.video),
+                'video_url': topic.video.url if topic.video else None,
             })
         except Exception as e:
             error_msg = str(e) if settings.DEBUG else "An internal server error occurred."
             return JsonResponse({'status': 'error', 'message': error_msg}, status=500)
+
+
+def _handle_media_delete(request, item):
+    """Delete a single image, audio, or video attachment from an entry or topic."""
+    content_type = request.content_type.split(';')[0] if request.content_type else ''
+    if content_type == 'application/json':
+        data = json.loads(request.body or '{}')
+    else:
+        data = request.POST
+
+    media_type = data.get('media_type')
+    if media_type == 'image':
+        image_id = data.get('image_id')
+        try:
+            image_pk = int(image_id)
+        except (TypeError, ValueError):
+            return JsonResponse({'status': 'error', 'message': 'Invalid image ID'}, status=400)
+        img = item.images.filter(pk=image_pk).first()
+        if not img:
+            return JsonResponse({'status': 'error', 'message': 'Image not found'}, status=404)
+        if img.image:
+            try:
+                img.image.delete(save=False)
+            except Exception:
+                pass
+        img.delete()
+        return JsonResponse({'status': 'success', 'media_type': 'image', 'image_id': image_pk})
+
+    if media_type in ('audio', 'video'):
+        media_file = getattr(item, media_type, None)
+        if media_file:
+            try:
+                media_file.delete(save=False)
+            except Exception:
+                pass
+        setattr(item, media_type, None)
+        item.save(update_fields=[media_type])
+        return JsonResponse({'status': 'success', 'media_type': media_type})
+
+    return JsonResponse({'status': 'error', 'message': 'Invalid media type'}, status=400)
+
+
+class EntryDeleteMediaView(LoginRequiredMixin, View):
+    def post(self, request, pk, *args, **kwargs):
+        entry = JournalEntry.objects.filter(pk=pk, user=request.user).first()
+        if not entry:
+            return JsonResponse({'status': 'error', 'message': 'Entry not found'}, status=404)
+        return _handle_media_delete(request, entry)
+
+
+class TopicDeleteMediaView(LoginRequiredMixin, View):
+    def post(self, request, pk, *args, **kwargs):
+        topic = Topic.objects.filter(pk=pk, user=request.user).first()
+        if not topic:
+            return JsonResponse({'status': 'error', 'message': 'Topic not found'}, status=404)
+        return _handle_media_delete(request, topic)
